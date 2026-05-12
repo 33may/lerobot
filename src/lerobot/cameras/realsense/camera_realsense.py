@@ -129,6 +129,7 @@ class RealSenseCamera(Camera):
 
         self.rs_pipeline: rs.pipeline | None = None
         self.rs_profile: rs.pipeline_profile | None = None
+        self.depth_scale: float | None = None  # m per uint16 unit; populated on connect()
 
         self.thread: Thread | None = None
         self.stop_event: Event | None = None
@@ -186,6 +187,13 @@ class RealSenseCamera(Camera):
             ) from e
 
         self._configure_capture_settings()
+        # Capture depth scale (m / uint16 unit) for downstream metric conversion.
+        if self.use_depth:
+            try:
+                depth_sensor = self.rs_profile.get_device().first_depth_sensor()
+                self.depth_scale = float(depth_sensor.get_depth_scale())
+            except Exception as e:
+                logger.warning(f"{self} could not read depth_scale: {e}")
         self._start_read_thread()
 
         # NOTE(Steven/Caroline): Enforcing at least one second of warmup as RS cameras need a bit of time before the first read. If we don't wait, the first read from the warmup will raise.
@@ -603,6 +611,77 @@ class RealSenseCamera(Camera):
         if age_ms > max_age_ms:
             raise TimeoutError(
                 f"{self} latest frame is too old: {age_ms:.1f} ms (max allowed: {max_age_ms} ms)."
+            )
+
+        return frame
+
+    @check_if_not_connected
+    def read_latest_depth_packed(self, max_age_ms: int = 500) -> NDArray[Any]:
+        """Return the most recent depth frame, packed into 3-channel uint8 RGB.
+
+        Encoding is lossless: ``R = (depth_uint16 >> 8) & 0xFF``,
+        ``G = depth_uint16 & 0xFF``, ``B`` is a normalized preview byte (used for
+        human inspection only — the metric depth lives in R+G).
+
+        This format is intended to be written into a LeRobot ``dtype: image``
+        (PNG) feature so the bits survive lossless storage. Reconstruct on the
+        consumer side with ``depth_uint16 = R.astype(uint16) * 256 + G``.
+
+        Returns:
+            NDArray[Any]: ``(H, W, 3)`` uint8 RGB array. ``R`` and ``G`` together
+                encode the original uint16 depth in millimeter-equivalent
+                hardware units; ``B`` is a viewer hint (normalized for visibility).
+
+        Raises:
+            RuntimeError: If depth was not enabled, the read thread is not running,
+                or no depth frame has been captured yet.
+            TimeoutError: If the latest depth frame is older than ``max_age_ms``.
+        """
+        depth_u16 = self.read_latest_depth(max_age_ms=max_age_ms)
+        depth_u16 = depth_u16.astype(np.uint16)
+        r = ((depth_u16 >> 8) & 0xFF).astype(np.uint8)
+        g = (depth_u16 & 0xFF).astype(np.uint8)
+
+        # B-channel preview: normalize uint16 → uint8 over a wide range. Lossy by
+        # construction; ignore on read-back. We use a generous fixed cap of
+        # ~6.5m at the D405's typical 1e-4 scale so the preview rarely saturates.
+        b_norm = np.clip(depth_u16.astype(np.float32) / 256.0, 0.0, 255.0).astype(np.uint8)
+
+        return np.stack([r, g, b_norm], axis=-1)
+
+    @check_if_not_connected
+    def read_latest_depth(self, max_age_ms: int = 500) -> NDArray[Any]:
+        """Return the most recent depth frame captured immediately (Peeking).
+
+        Mirror of :pymeth:`read_latest` for the depth stream. Requires
+        ``use_depth=True`` on the camera config — otherwise raises RuntimeError.
+
+        Returns:
+            NDArray[Any]: depth map as a (H, W) uint16 numpy array (mm).
+
+        Raises:
+            RuntimeError: If depth was not enabled, the read thread is not running,
+                or no depth frame has been captured yet.
+            TimeoutError: If the latest depth frame is older than ``max_age_ms``.
+        """
+        if not self.use_depth:
+            raise RuntimeError(
+                f"Depth stream not enabled on {self}. Set use_depth=True in the config."
+            )
+        if self.thread is None or not self.thread.is_alive():
+            raise RuntimeError(f"{self} read thread is not running.")
+
+        with self.frame_lock:
+            frame = self.latest_depth_frame
+            timestamp = self.latest_timestamp
+
+        if frame is None or timestamp is None:
+            raise RuntimeError(f"{self} has not captured any depth frames yet.")
+
+        age_ms = (time.perf_counter() - timestamp) * 1e3
+        if age_ms > max_age_ms:
+            raise TimeoutError(
+                f"{self} latest depth frame is too old: {age_ms:.1f} ms (max allowed: {max_age_ms} ms)."
             )
 
         return frame

@@ -68,13 +68,23 @@ class SOFollower(Robot):
         return {f"{motor}.pos": float for motor in self.bus.motors}
 
     @property
-    def _cameras_ft(self) -> dict[str, tuple]:
-        return {
-            cam: (self.config.cameras[cam].height, self.config.cameras[cam].width, 3) for cam in self.cameras
-        }
+    def _cameras_ft(self) -> dict[str, tuple | dict]:
+        fts: dict[str, tuple | dict] = {}
+        for cam_name in self.cameras:
+            cam_cfg = self.config.cameras[cam_name]
+            fts[cam_name] = (cam_cfg.height, cam_cfg.width, 3)
+            # Depth: emit a parallel `<cam>_depth` feature carrying uint16 depth
+            # packed into 3-channel uint8 RGB. Force ``dtype: image`` so the
+            # bits survive lossless PNG storage (video codecs would corrupt them).
+            if getattr(cam_cfg, "use_depth", False):
+                fts[f"{cam_name}_depth"] = {
+                    "shape": (cam_cfg.height, cam_cfg.width, 3),
+                    "dtype": "image",
+                }
+        return fts
 
     @cached_property
-    def observation_features(self) -> dict[str, type | tuple]:
+    def observation_features(self) -> dict[str, type | tuple | dict]:
         return {**self._motors_ft, **self._cameras_ft}
 
     @cached_property
@@ -153,6 +163,9 @@ class SOFollower(Robot):
         self._save_calibration()
         print("Calibration saved to", self.calibration_fpath)
 
+
+
+    # DEFAULT
     def configure(self) -> None:
         with self.bus.torque_disabled():
             self.bus.configure_motors()
@@ -163,11 +176,34 @@ class SOFollower(Robot):
                 # Set I_Coefficient and D_Coefficient to default value 0 and 32
                 self.bus.write("I_Coefficient", motor, 0)
                 self.bus.write("D_Coefficient", motor, 32)
-
+                
                 if motor == "gripper":
                     self.bus.write("Max_Torque_Limit", motor, 500)  # 50% of max torque to avoid burnout
                     self.bus.write("Protection_Current", motor, 250)  # 50% of max current to avoid burnout
                     self.bus.write("Overload_Torque", motor, 25)  # 25% torque when overloaded
+
+
+
+    # def configure(self) -> None:
+    #     with self.bus.torque_disabled():
+    #         self.bus.configure_motors()
+    #         for motor in self.bus.motors:
+    #             self.bus.write("Operating_Mode", motor, OperatingMode.POSITION.value)
+    #             # Set P_Coefficient to lower value to avoid shakiness (Default is 32)
+    #             self.bus.write("P_Coefficient", motor, 32)
+    #             # Set I_Coefficient and D_Coefficient to default value 0 and 32
+    #             self.bus.write("I_Coefficient", motor, 16)
+    #             self.bus.write("D_Coefficient", motor, 16)
+
+    #             if motor == "wrist_roll":
+    #                 self.bus.write("P_Coefficient", motor, 128)
+    #                 self.bus.write("I_Coefficient", motor, 16)
+    #                 self.bus.write("D_Coefficient", motor, 1)
+
+    #             if motor == "gripper":
+    #                 self.bus.write("Max_Torque_Limit", motor, 500)  # 50% of max torque to avoid burnout
+    #                 self.bus.write("Protection_Current", motor, 250)  # 50% of max current to avoid burnout
+    #                 self.bus.write("Overload_Torque", motor, 25)  # 25% torque when overloaded
 
     def setup_motors(self) -> None:
         for motor in reversed(self.bus.motors):
@@ -190,6 +226,17 @@ class SOFollower(Robot):
             obs_dict[cam_key] = cam.read_latest()
             dt_ms = (time.perf_counter() - start) * 1e3
             logger.debug(f"{self} read {cam_key}: {dt_ms:.1f}ms")
+
+            # Depth: emit a parallel `<cam>_depth` key (uint16 depth packed into
+            # 3-channel uint8 RGB) when the camera was configured with
+            # ``use_depth=True`` AND exposes ``read_latest_depth_packed``.
+            if getattr(self.config.cameras[cam_key], "use_depth", False) and hasattr(
+                cam, "read_latest_depth_packed"
+            ):
+                start = time.perf_counter()
+                obs_dict[f"{cam_key}_depth"] = cam.read_latest_depth_packed()
+                dt_ms = (time.perf_counter() - start) * 1e3
+                logger.debug(f"{self} read {cam_key}_depth: {dt_ms:.1f}ms")
 
         return obs_dict
 

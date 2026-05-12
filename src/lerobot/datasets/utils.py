@@ -614,7 +614,7 @@ def _validate_feature_names(features: dict[str, dict]) -> None:
 
 
 def hw_to_dataset_features(
-    hw_features: dict[str, type | tuple], prefix: str, use_video: bool = True
+    hw_features: dict[str, type | tuple | dict], prefix: str, use_video: bool = True
 ) -> dict[str, dict]:
     """Convert hardware-specific features to a LeRobot dataset feature dictionary.
 
@@ -624,10 +624,15 @@ def hw_to_dataset_features(
 
     Args:
         hw_features (dict): Dictionary mapping feature names to their type (float for
-            joints) or shape (tuple for images).
+            joints) or shape (tuple for images), OR a dict ``{"shape": (H, W, C),
+            "dtype": "image" | "video"}`` for cameras that need an explicit dtype
+            override (e.g. depth streams stored as lossless PNG must be ``"image"``
+            even if the rest of the cameras are ``"video"``).
         prefix (str): The prefix to add to the feature keys (e.g., "observation"
             or "action").
-        use_video (bool): If True, image features are marked as "video", otherwise "image".
+        use_video (bool): Default for image features without an explicit dtype:
+            if True, image features are marked as "video", otherwise "image".
+            Per-feature dict overrides take precedence.
 
     Returns:
         dict: A LeRobot features dictionary.
@@ -638,7 +643,13 @@ def hw_to_dataset_features(
         for key, ftype in hw_features.items()
         if ftype is float or (isinstance(ftype, PolicyFeature) and ftype.type != FeatureType.VISUAL)
     }
-    cam_fts = {key: shape for key, shape in hw_features.items() if isinstance(shape, tuple)}
+    # Cameras: tuple shape OR dict with shape + optional dtype override
+    cam_fts: dict[str, dict] = {}
+    for key, val in hw_features.items():
+        if isinstance(val, tuple):
+            cam_fts[key] = {"shape": val, "dtype": None}
+        elif isinstance(val, dict) and "shape" in val and isinstance(val["shape"], tuple):
+            cam_fts[key] = {"shape": val["shape"], "dtype": val.get("dtype")}
 
     if joint_fts and prefix == ACTION:
         features[prefix] = {
@@ -654,10 +665,11 @@ def hw_to_dataset_features(
             "names": list(joint_fts),
         }
 
-    for key, shape in cam_fts.items():
+    for key, info in cam_fts.items():
+        dtype = info["dtype"] or ("video" if use_video else "image")
         features[f"{prefix}.images.{key}"] = {
-            "dtype": "video" if use_video else "image",
-            "shape": shape,
+            "dtype": dtype,
+            "shape": info["shape"],
             "names": ["height", "width", "channels"],
         }
 
