@@ -192,12 +192,12 @@ class ImageTransformsConfig:
                 kwargs={"contrast": (0.8, 1.2)},
             ),
             "saturation": ImageTransformConfig(
-                weight=1.0,
+                weight=0.0,  # vbti-patch 2026-05-07: saturation/hue default weights set to 0 to preserve cup-color discrimination
                 type="ColorJitter",
                 kwargs={"saturation": (0.5, 1.5)},
             ),
             "hue": ImageTransformConfig(
-                weight=1.0,
+                weight=0.0,  # vbti-patch: see saturation note
                 type="ColorJitter",
                 kwargs={"hue": (-0.05, 0.05)},
             ),
