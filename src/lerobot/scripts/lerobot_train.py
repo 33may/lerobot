@@ -437,6 +437,12 @@ def train(cfg: TrainPipelineConfig, accelerator: Accelerator | None = None):
                 wandb_log_dict = train_tracker.to_dict()
                 if output_dict:
                     wandb_log_dict.update(output_dict)
+                # vbti-patch 2026-05-08: log per-param-group LRs for multi-LR optimizers (smolvla-adamw)
+                if len(optimizer.param_groups) > 1:
+                    for _pg in optimizer.param_groups:
+                        _name = _pg.get("name")
+                        if _name:
+                            wandb_log_dict[f"lr/{_name}"] = _pg["lr"]
                 # Log RA-BC statistics if enabled
                 if rabc_weights is not None:
                     rabc_stats = rabc_weights.get_stats()
