@@ -25,6 +25,7 @@ from lerobot.utils.constants import OBS_IMAGES
 
 
 @PreTrainedConfig.register_subclass("smolvla")
+@PreTrainedConfig.register_subclass("internvla")
 @dataclass
 class SmolVLAConfig(PreTrainedConfig):
     # Input / output structure.
