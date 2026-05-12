@@ -338,6 +338,8 @@ class StreamingLeRobotDataset(torch.utils.data.IterableDataset):
             if self.image_transforms is not None:
                 image_keys = self.meta.camera_keys
                 for cam in image_keys:
+                    if "depth" in cam:  # vbti-patch: skip turbo-depth cams (color jitter breaks turbo→distance mapping)
+                        continue
                     video_frames[cam] = self.image_transforms(video_frames[cam])
 
             updates.append(video_frames)
