@@ -356,3 +356,46 @@ def _load_single_optimizer_state(optimizer: torch.optim.Optimizer, save_dir: Pat
 
     optimizer.load_state_dict(loaded_state_dict)
     return optimizer
+
+
+
+# vbti-patch 2026-05-07: new optimizer config for SmolVLA fine-tuning with separate vision encoder LR
+@OptimizerConfig.register_subclass("smolvla-adamw")
+@dataclass
+class SmolVLAAdamWConfig(OptimizerConfig):
+    """AdamW for SmolVLA with a per-group LR — vision encoder at lr * vision_lr_scale.
+
+    Param-group matching uses 'vision_model' substring (precise: only matches the
+    SigLIP vision encoder under model.vlm_with_expert.vlm.model.vision_model.*).
+    Everything else (action expert, projections, state head) stays at full lr.
+
+    Use via:
+        --optimizer.type=smolvla-adamw
+        --optimizer.lr=1.0e-4
+        --optimizer.vision_lr_scale=0.1
+    """
+    lr: float = 1.0e-4
+    vision_lr_scale: float = 0.1
+    betas: tuple[float, float] = (0.9, 0.99)
+    eps: float = 1.0e-8
+    weight_decay: float = 1.0e-10
+    grad_clip_norm: float = 10.0
+
+    def build(self, params: OptimizerParams) -> torch.optim.Optimizer:
+        assert isinstance(params, dict), "smolvla-adamw requires named_parameters() dict"
+        vision_group, other_group = [], []
+        for name, p in params.items():
+            if not p.requires_grad:
+                continue
+            if "vision_model" in name:
+                vision_group.append(p)
+            else:
+                other_group.append(p)
+        groups = [
+            {"params": vision_group, "lr": self.lr * self.vision_lr_scale,
+             "weight_decay": self.weight_decay, "name": "vision"},
+            {"params": other_group,  "lr": self.lr,
+             "weight_decay": self.weight_decay, "name": "other"},
+        ]
+        groups = [g for g in groups if g["params"]]
+        return torch.optim.AdamW(groups, betas=self.betas, eps=self.eps)

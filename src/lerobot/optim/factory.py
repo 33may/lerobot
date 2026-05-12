@@ -34,7 +34,13 @@ def make_optimizer_and_scheduler(
     Returns:
         tuple[Optimizer, LRScheduler | None]: The couple (Optimizer, Scheduler). Scheduler can be `None`.
     """
-    params = policy.get_optim_params() if cfg.use_policy_training_preset else policy.parameters()
+    # vbti-patch 2026-05-07: smolvla-adamw needs named_parameters() dict for group matching by name
+    if cfg.use_policy_training_preset:
+        params = policy.get_optim_params()
+    elif getattr(cfg.optimizer, "type", None) == "smolvla-adamw":
+        params = dict(policy.named_parameters())
+    else:
+        params = policy.parameters()
     if cfg.optimizer is None:
         raise ValueError("Optimizer config is required but not provided in TrainPipelineConfig")
     optimizer = cfg.optimizer.build(params)
