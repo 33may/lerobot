@@ -167,6 +167,24 @@ class SmolVLMWithExpertModel(nn.Module):
             if "lm_head" in name:
                 params.requires_grad = False
 
+        # vbti-patch 2026-05-07: honor freeze_vision_encoder=False even when train_expert_only=True
+        # (default flag interaction freezes vision when train_expert_only is True; we want vision-only unfreeze)
+        if not self.freeze_vision_encoder:
+            for params in self.get_vlm_model().vision_model.parameters():
+                params.requires_grad = True
+            self.get_vlm_model().vision_model.train()
+            # vbti-patch 2026-05-07/08: gradient checkpointing on vision encoder (env-controlled).
+            # Default ON (saves ~10 GB at cost of ~15% slowdown). Set VBTI_GRAD_CHECKPOINT=0 to disable.
+            import os as _os
+            if _os.environ.get("VBTI_GRAD_CHECKPOINT", "1") == "1":
+                try:
+                    self.get_vlm_model().vision_model.gradient_checkpointing_enable()
+                    print("[vbti-patch] gradient_checkpointing ENABLED on vision_model")
+                except Exception as _e:
+                    print(f"[vbti-patch] gradient_checkpointing_enable failed: {_e}")
+            else:
+                print("[vbti-patch] gradient_checkpointing DISABLED via VBTI_GRAD_CHECKPOINT=0")
+
     def train(self, mode: bool = True):
         super().train(mode)
 
@@ -175,6 +193,9 @@ class SmolVLMWithExpertModel(nn.Module):
 
         if self.train_expert_only:
             self.vlm.eval()
+            # vbti-patch 2026-05-07: keep vision_model in train mode when explicitly unfrozen
+            if not self.freeze_vision_encoder:
+                self.get_vlm_model().vision_model.train(mode)
 
     def embed_image(self, image: torch.Tensor):
         patch_attention_mask = None
