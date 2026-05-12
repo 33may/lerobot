@@ -151,9 +151,7 @@ class OpenCVCamera(Camera):
             RuntimeError: If the camera opens but fails to apply requested settings.
         """
 
-        # Use 1 thread for OpenCV operations to avoid potential conflicts or
-        # blocking in multi-threaded applications, especially during data collection.
-        cv2.setNumThreads(1)
+        cv2.setNumThreads(4)
 
         self.videocapture = cv2.VideoCapture(self.index_or_path, self.backend)
 
