@@ -87,7 +87,7 @@ def to_hwc_uint8_numpy(chw_float32_torch: torch.Tensor) -> np.ndarray:
 
 def visualize_dataset(
     dataset: LeRobotDataset,
-    episode_index: int,
+    episode_index: int | None = None,
     batch_size: int = 32,
     num_workers: int = 0,
     mode: str = "local",
@@ -118,7 +118,10 @@ def visualize_dataset(
         raise ValueError(mode)
 
     spawn_local_viewer = mode == "local" and not save
-    rr.init(f"{repo_id}/episode_{episode_index}", spawn=spawn_local_viewer)
+    if episode_index is not None:
+        rr.init(f"{repo_id}/episode_{episode_index}", spawn=spawn_local_viewer)
+    else:
+        rr.init(f"{repo_id}/all_episodes", spawn=spawn_local_viewer)
 
     # Manually call python garbage collector after `rr.init` to avoid hanging in a blocking flush
     # when iterating on a dataloader with `num_workers` > 0
@@ -137,6 +140,7 @@ def visualize_dataset(
         for i in range(len(batch["index"])):
             rr.set_time("frame_index", sequence=batch["frame_index"][i].item())
             rr.set_time("timestamp", timestamp=batch["timestamp"][i].item())
+            rr.set_time("episode_index", sequence=batch["episode_index"][i].item())
 
             # display each camera image
             for key in dataset.meta.camera_keys:
@@ -168,7 +172,10 @@ def visualize_dataset(
         output_dir = Path(output_dir)
         output_dir.mkdir(parents=True, exist_ok=True)
         repo_id_str = repo_id.replace("/", "_")
-        rrd_path = output_dir / f"{repo_id_str}_episode_{episode_index}.rrd"
+        if episode_index is not None:
+            rrd_path = output_dir / f"{repo_id_str}_episode_{episode_index}.rrd"
+        else:
+            rrd_path = output_dir / f"{repo_id_str}_all_episodes.rrd"
         rr.save(rrd_path)
         return rrd_path
 
@@ -193,8 +200,8 @@ def main():
     parser.add_argument(
         "--episode-index",
         type=int,
-        required=True,
-        help="Episode to visualize.",
+        default=None,
+        help="Episode to visualize. If not provided, visualizes all episodes.",
     )
     parser.add_argument(
         "--root",
@@ -291,7 +298,10 @@ def main():
 
     init_logging()
     logging.info("Loading dataset")
-    dataset = LeRobotDataset(repo_id, episodes=[args.episode_index], root=root, tolerance_s=tolerance_s)
+    if args.episode_index is not None:
+        dataset = LeRobotDataset(repo_id, episodes=[args.episode_index], root=root, tolerance_s=tolerance_s)
+    else:
+        dataset = LeRobotDataset(repo_id, root=root, tolerance_s=tolerance_s)
 
     visualize_dataset(dataset, **vars(args))
 
