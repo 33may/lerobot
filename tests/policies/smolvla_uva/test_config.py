@@ -66,3 +66,20 @@ def test_config_registered_as_smolvla_uva():
     import lerobot.policies.smolvla_uva.configuration_smolvla_uva  # noqa: F401
 
     assert "smolvla_uva" in PreTrainedConfig.get_known_choices()
+
+
+def test_config_aux_off_skips_validation():
+    """enable_aux_loss=False must early-return from __post_init__, skipping aux validation."""
+    # t_future=999 would fail validation if aux were on, but aux is off — must construct.
+    cfg = SmolVLAUVAConfig(enable_aux_loss=False, t_future=999, chunk_size=50, n_action_steps=50)
+    assert cfg.observation_delta_indices == [0]
+
+
+def test_config_key_without_grid_suffix_skips_validation():
+    """A key that doesn't end in _NxN bypasses the spatial-size check by design."""
+    # Should NOT raise even though spatial_size=8 doesn't match anything in the key.
+    cfg = SmolVLAUVAConfig(
+        teacher_features_key="observation.video_features.custom_no_grid_suffix",
+        teacher_spatial_size=8,
+    )
+    assert cfg.teacher_spatial_size == 8

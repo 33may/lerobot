@@ -37,6 +37,14 @@ class SmolVLAUVAConfig(SmolVLAConfig):
 
     @property
     def observation_delta_indices(self) -> list:
+        """Delta indices the dataloader gathers for every observation feature.
+
+        - Index 0 is the current frame — feeds the policy observation (state, image).
+        - Indices 1..t_future are future-frame offsets — used by the dataloader to
+          gather the teacher target features for VideoHead. The policy forward
+          slices `target_features[:, 1:]` to drop the t=0 entry before computing
+          video_loss against `suffix_out[:, :t_future]`.
+        """
         base = super().observation_delta_indices  # [0]
         if self.enable_aux_loss:
             return base + list(range(1, self.t_future + 1))
@@ -51,7 +59,9 @@ class SmolVLAUVAConfig(SmolVLAConfig):
                 f"t_future ({self.t_future}) cannot exceed chunk_size ({self.chunk_size}); "
                 f"video head reads suffix_out[:, :t_future]"
             )
-        # Validate that teacher_features_key encodes the same spatial size as config
+        # Soft check: validate spatial-size encoding ONLY when key follows the
+        # `_NxN$` convention. A key without that suffix bypasses this check by
+        # design (allows custom keys; do not "fix" to a hard requirement).
         m = re.search(r"_(\d+)x(\d+)$", self.teacher_features_key)
         if m:
             n_h, n_w = int(m.group(1)), int(m.group(2))
