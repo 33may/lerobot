@@ -62,21 +62,30 @@ class VLAFlowMatchingUVA(VLAFlowMatching):
     def forward(  # pyright: ignore[reportIncompatibleMethodOverride]
         self,
         images, img_masks, lang_tokens, lang_masks, state,
-        actions, target_features,
-        noise=None, time=None,
-    ) -> tuple[Tensor, Tensor]:
-        """Forward returning (action_losses, video_losses) — both reduction='none'.
+        actions, noise=None, time=None,
+        *,
+        target_features: Tensor | None = None,
+    ):
+        """Dual-mode forward.
+
+        - When `target_features is None`: signature-compatible with parent
+          `VLAFlowMatching.forward` (8 positional args). Delegates to `super().forward(...)`,
+          returns Tensor of action losses (reduction='none'). This is the path
+          `SmolVLAPolicy.forward` exercises when `enable_aux_loss=False`.
+
+        - When `target_features` is provided (UVA path, keyword-only): runs the full
+          dual-loss pipeline and returns `(action_losses, video_losses)`.
 
         Args:
             target_features: (B, t_future, S, S, feat_dim) future-frame teacher features.
-
-        Note: intentional Liskov violation. Adds a required positional `target_features`
-        param that parent `VLAFlowMatching.forward` does not have, and returns a tuple
-        rather than a single Tensor. The class is only invoked by `SmolVLAUVAPolicy`
-        (a subclass of `SmolVLAPolicy`) which is aware of the new signature.
-        When enable_aux_loss=False, SmolVLAUVAPolicy bypasses this method entirely via
-        _forward_vanilla, which calls VLAFlowMatching.forward directly.
+                Keyword-only so the parent's positional calling convention still maps
+                cleanly to the vanilla path.
         """
+        if target_features is None:
+            # Vanilla path — reuse parent's full action-loss pipeline.
+            return super().forward(images, img_masks, lang_tokens, lang_masks, state, actions, noise, time)
+
+        # UVA path: compute both losses sharing suffix_out
         if noise is None:
             noise = self.sample_noise(actions.shape, actions.device)
         if time is None:
@@ -127,11 +136,10 @@ class SmolVLAUVAPolicy(SmolVLAPolicy):
     ):
         """Returns (total_loss_tensor, loss_dict). Upstream's annotation is wrong (says dict)."""
         if not self.config.enable_aux_loss:
-            # SmolVLAPolicy.forward calls self.model.forward with 8 positional args,
-            # landing `noise` in VLAFlowMatchingUVA's `target_features` slot.
-            # Fix: call VLAFlowMatching.forward (parent of VLAFlowMatchingUVA) directly
-            # on self.model, bypassing the overridden signature.
-            return self._forward_vanilla(batch, noise, time, reduction)
+            # Parent's forward calls self.model.forward(...) with 8 positional args
+            # (no target_features). VLAFlowMatchingUVA.forward delegates to its parent's
+            # forward when target_features is None, so the vanilla path runs unchanged.
+            return super().forward(batch, noise, time, reduction)
 
         if self.config.teacher_features_key not in batch:
             raise KeyError(
@@ -163,7 +171,8 @@ class SmolVLAUVAPolicy(SmolVLAPolicy):
 
         action_losses, video_losses = self.model.forward(
             images, img_masks, lang_tokens, lang_masks, state,
-            actions, target_features, noise, time,
+            actions, noise, time,
+            target_features=target_features,
         )
 
         if actions_is_pad is not None:
@@ -182,45 +191,3 @@ class SmolVLAUVAPolicy(SmolVLAPolicy):
         }
         return total_loss, loss_dict
 
-    def _forward_vanilla(
-        self, batch: dict[str, Tensor], noise=None, time=None, reduction: str = "mean"
-    ):
-        """Replicate SmolVLAPolicy.forward but call VLAFlowMatching.forward directly.
-
-        Needed because SmolVLAPolicy.forward calls self.model.forward with 8 positional
-        args, which would land `noise` in VLAFlowMatchingUVA.forward's `target_features`
-        slot. By calling VLAFlowMatching.forward (the grandparent class method) as an
-        unbound call on self.model, we bypass the UVA override and get vanilla behavior.
-        """
-        if self.config.adapt_to_pi_aloha:
-            batch[OBS_STATE] = self._pi_aloha_decode_state(batch[OBS_STATE])
-            batch[ACTION] = self._pi_aloha_encode_actions_inv(batch[ACTION])
-
-        images, img_masks = self.prepare_images(batch)
-        state = self.prepare_state(batch)
-        lang_tokens = batch[OBS_LANGUAGE_TOKENS]
-        lang_masks = batch[OBS_LANGUAGE_ATTENTION_MASK]
-        actions = self.prepare_action(batch)
-        actions_is_pad = batch.get("actions_id_pad")
-        loss_dict = {}
-
-        # Call VLAFlowMatching.forward (grandparent) directly — bypasses UVA override.
-        losses = VLAFlowMatching.forward(self.model, images, img_masks, lang_tokens, lang_masks, state, actions, noise, time)
-        loss_dict["losses_after_forward"] = losses.clone().mean().item()
-
-        if actions_is_pad is not None:
-            in_episode_bound = ~actions_is_pad
-            losses = losses * in_episode_bound.unsqueeze(-1)
-            loss_dict["losses_after_in_ep_bound"] = losses.clone().mean().item()
-
-        losses = losses[:, :, : self.config.max_action_dim]
-        loss_dict["losses_after_rm_padding"] = losses.clone().mean().item()
-
-        if reduction == "none":
-            per_sample_loss = losses.mean(dim=(1, 2))
-            loss_dict["loss"] = per_sample_loss.mean().item()
-            return per_sample_loss, loss_dict
-        else:
-            loss = losses.mean()
-            loss_dict["loss"] = loss.item()
-            return loss, loss_dict
