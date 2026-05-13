@@ -1,9 +1,25 @@
 #!/usr/bin/env python
+
+# Copyright 2025 The HuggingFace Inc. team. All rights reserved.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
 """Characterization test pinning VLAFlowMatching.forward behavior before/after refactor.
 
 The Task 2 refactor extracts a _compute_suffix_out helper from forward(). This test
 asserts that for a fixed seed/batch/noise/time, the returned loss is bit-identical.
 """
+
 import torch
 
 from lerobot.configs.types import FeatureType, PolicyFeature
@@ -23,6 +39,8 @@ def test_vlaflowmatching_forward_deterministic():
     from lerobot.policies.smolvla.modeling_smolvla import SmolVLAPolicy
 
     set_seed(42)
+    # n_action_steps=10 (<= chunk_size) — SmolVLAConfig's default n_action_steps=50
+    # would fail __post_init__ validation against chunk_size=10.
     config = SmolVLAConfig(max_action_dim=7, chunk_size=10, n_action_steps=10, num_vlm_layers=4)
     config.input_features = {
         "observation.state": PolicyFeature(type=FeatureType.STATE, shape=(7,)),
@@ -39,6 +57,7 @@ def test_vlaflowmatching_forward_deterministic():
         "observation.state": torch.randn(B, 1, 7, device="cuda"),
         "action": torch.randn(B, config.chunk_size, 7, device="cuda"),
         "observation.language.tokens": torch.zeros(B, 4, dtype=torch.long, device="cuda"),
+        # bool is the canonical HF dtype for attention_mask (matches real dataloader output)
         "observation.language.attention_mask": torch.ones(B, 4, dtype=torch.bool, device="cuda"),
     }
 
