@@ -52,3 +52,23 @@ def test_video_head_parameter_count_small():
     head = VideoHead(h_in=720, feat_dim=1152, t_future=4, num_patches=16)
     n_params = sum(p.numel() for p in head.parameters())
     assert 500_000 < n_params < 2_000_000, f"got {n_params} params, expected ~1.1M"
+
+
+def test_video_head_positional_embeddings_are_trainable():
+    """Pos embeddings must be nn.Parameter (trainable), not buffers."""
+    head = VideoHead(h_in=64, feat_dim=128, t_future=4, num_patches=16)
+    assert head.temporal_emb.requires_grad
+    assert head.spatial_emb.requires_grad
+
+
+def test_video_head_gradient_flows_to_positional_embeddings():
+    """Backward must also produce gradient on temporal/spatial embeddings."""
+    head = VideoHead(h_in=64, feat_dim=128, t_future=4, num_patches=16)
+    z = torch.randn(2, 4, 64)
+    target = torch.randn(2, 4, 16, 128)
+    loss = torch.nn.functional.mse_loss(head(z), target)
+    loss.backward()
+    assert head.temporal_emb.grad is not None
+    assert head.spatial_emb.grad is not None
+    assert (head.temporal_emb.grad.abs().sum() > 0).item()
+    assert (head.spatial_emb.grad.abs().sum() > 0).item()

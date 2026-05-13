@@ -44,6 +44,21 @@ class VideoHead(nn.Module):
             nn.LayerNorm(h_in),
             nn.Linear(h_in, feat_dim),
         )
+        self._reset_parameters()
+
+    def _reset_parameters(self) -> None:
+        """Small-variance init (std=0.02, ViT/SigLIP convention) on Linear weights.
+
+        Aux-head invariant: the head should start near-neutral so initial loss
+        reduction is driven by backbone changes, not by the head explaining
+        targets on its own. Default Kaiming init produces unit-variance outputs
+        which lets the head eat too much of the early-training loss reduction.
+        """
+        for m in self.mlp.modules():
+            if isinstance(m, nn.Linear):
+                nn.init.trunc_normal_(m.weight, std=0.02)
+                if m.bias is not None:
+                    nn.init.zeros_(m.bias)
 
     def forward(self, z: Tensor) -> Tensor:
         """
