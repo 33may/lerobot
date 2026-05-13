@@ -4,7 +4,6 @@
 The Task 2 refactor extracts a _compute_suffix_out helper from forward(). This test
 asserts that for a fixed seed/batch/noise/time, the returned loss is bit-identical.
 """
-import pytest
 import torch
 
 from lerobot.configs.types import FeatureType, PolicyFeature
@@ -47,12 +46,15 @@ def test_vlaflowmatching_forward_deterministic():
     noise = torch.randn(B, config.chunk_size, config.max_action_dim, device="cuda")
     time = torch.full((B,), 0.5, device="cuda")
 
-    loss1, _ = policy.forward(batch, noise=noise, time=time)
-    loss2, _ = policy.forward(batch, noise=noise, time=time)
+    # SmolVLAPolicy.forward returns (loss, loss_dict) tuple, but its return-type annotation
+    # upstream says dict[str, Tensor]; pyright pessimistically infers strs from unpack. Suppress.
+    loss1, _ = policy.forward(batch, noise=noise, time=time)  # pyright: ignore[reportGeneralTypeIssues]
+    loss2, _ = policy.forward(batch, noise=noise, time=time)  # pyright: ignore[reportGeneralTypeIssues]
 
-    assert torch.allclose(loss1, loss2), "forward must be deterministic for fixed inputs"
+    assert torch.allclose(loss1, loss2), "forward must be deterministic for fixed inputs"  # pyright: ignore[reportArgumentType]
     # Pinned reference from pre-refactor run (regression guard for Task 2)
     EXPECTED_LOSS = 1.6656427383  # 10 decimal places
-    assert abs(loss1.item() - EXPECTED_LOSS) < 1e-6, \
-        f"forward output drifted from pre-refactor reference: {loss1.item()} != {EXPECTED_LOSS}"
-    print(f"REFERENCE_LOSS={loss1.item():.10f}")
+    assert abs(loss1.item() - EXPECTED_LOSS) < 1e-6, (  # pyright: ignore[reportAttributeAccessIssue]
+        f"forward output drifted from pre-refactor reference: {loss1.item()} != {EXPECTED_LOSS}"  # pyright: ignore[reportAttributeAccessIssue]
+    )
+    print(f"REFERENCE_LOSS={loss1.item():.10f}")  # pyright: ignore[reportAttributeAccessIssue]
