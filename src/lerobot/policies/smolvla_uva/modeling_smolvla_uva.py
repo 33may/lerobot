@@ -30,6 +30,12 @@ from lerobot.policies.smolvla.modeling_smolvla import (
 )
 from lerobot.policies.smolvla_uva.configuration_smolvla_uva import SmolVLAUVAConfig
 from lerobot.policies.smolvla_uva.video_head import VideoHead
+from lerobot.utils.constants import (
+    ACTION,
+    OBS_LANGUAGE_ATTENTION_MASK,
+    OBS_LANGUAGE_TOKENS,
+    OBS_STATE,
+)
 
 
 class VLAFlowMatchingUVA(VLAFlowMatching):
@@ -104,17 +110,13 @@ class SmolVLAUVAPolicy(SmolVLAPolicy):
     config_class = SmolVLAUVAConfig
     name = "smolvla_uva"
 
-    def __init__(self, config: SmolVLAUVAConfig, **kwargs):  # noqa: ARG002
-        # Replicate SmolVLAPolicy.__init__ but instantiate VLAFlowMatchingUVA.
-        # `**kwargs` is unused here but kept for API parity with parent's flexible kwargs.
-        from lerobot.policies.pretrained import PreTrainedPolicy
-
-        PreTrainedPolicy.__init__(self, config)
-        config.validate_features()
-        self.config = config
-        self.init_rtc_processor()
+    def __init__(self, config: SmolVLAUVAConfig, **kwargs):
+        # Let parent run its full init (sets config, rtc_processor, model, reset queues),
+        # then swap the inner model for the UVA variant. Slight waste (creates a vanilla
+        # VLAFlowMatching that is immediately discarded), but robust against future
+        # additions to SmolVLAPolicy.__init__ that we would otherwise have to mirror.
+        super().__init__(config, **kwargs)
         self.model = VLAFlowMatchingUVA(config, rtc_processor=self.rtc_processor)
-        self.reset()
 
     def forward(  # pyright: ignore[reportIncompatibleMethodOverride]
         self, batch: dict[str, Tensor], noise=None, time=None, reduction: str = "mean"
@@ -129,9 +131,6 @@ class SmolVLAUVAPolicy(SmolVLAPolicy):
                 f"Bake the dataset via vbti/logic/dataset/add_video_features.py."
             )
 
-        from lerobot.utils.constants import (
-            ACTION, OBS_LANGUAGE_ATTENTION_MASK, OBS_LANGUAGE_TOKENS, OBS_STATE,
-        )
         if self.config.adapt_to_pi_aloha:
             batch[OBS_STATE] = self._pi_aloha_decode_state(batch[OBS_STATE])
             batch[ACTION] = self._pi_aloha_encode_actions_inv(batch[ACTION])
@@ -145,8 +144,14 @@ class SmolVLAUVAPolicy(SmolVLAPolicy):
 
         # delta_indices include t=0 at index 0; drop it and keep t=1..t_future
         target_features = batch[self.config.teacher_features_key]
-        if target_features.shape[1] == self.config.t_future + 1:
+        T = target_features.shape[1]
+        if T == self.config.t_future + 1:
             target_features = target_features[:, 1:]
+        elif T != self.config.t_future:
+            raise ValueError(
+                f"'{self.config.teacher_features_key}' has shape[1]={T}; expected "
+                f"t_future={self.config.t_future} or t_future+1={self.config.t_future + 1}"
+            )
 
         action_losses, video_losses = self.model.forward(
             images, img_masks, lang_tokens, lang_masks, state,
