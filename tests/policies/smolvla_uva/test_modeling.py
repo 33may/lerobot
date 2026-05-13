@@ -75,3 +75,60 @@ def test_inner_forward_returns_action_and_video_losses():
     # total = action + aux_weight * video (within float tolerance)
     expected = loss_dict["action_loss"] + cfg.aux_weight * loss_dict["video_loss"]
     assert abs(loss.item() - expected) < 1e-5
+
+
+@require_package("transformers")
+@require_cuda
+def test_uva_policy_with_aux_disabled_matches_vanilla():
+    """SmolVLAUVAPolicy(enable_aux_loss=False) must produce bit-identical loss to SmolVLAPolicy."""
+    from lerobot.policies.smolvla.configuration_smolvla import SmolVLAConfig
+    from lerobot.policies.smolvla.modeling_smolvla import SmolVLAPolicy
+    from lerobot.policies.smolvla_uva.modeling_smolvla_uva import SmolVLAUVAPolicy
+
+    # Build SmolVLAConfig with identical hyperparameters as UVA config (aux disabled)
+    set_seed(42)
+    vanilla_cfg = SmolVLAConfig(
+        max_action_dim=7, chunk_size=10, n_action_steps=10, num_vlm_layers=4
+    )
+    vanilla_cfg.input_features = {
+        "observation.state": PolicyFeature(type=FeatureType.STATE, shape=(7,)),
+        "observation.images.wrist": PolicyFeature(type=FeatureType.VISUAL, shape=(3, 224, 224)),
+    }
+    vanilla_cfg.output_features = {"action": PolicyFeature(type=FeatureType.ACTION, shape=(7,))}
+    vanilla_cfg.device = "cuda"
+
+    set_seed(42)
+    uva_cfg = _make_uva_config(enable_aux_loss=False)
+
+    vanilla = SmolVLAPolicy(vanilla_cfg).to("cuda").eval()
+    set_seed(42)  # reseed so init RNG matches
+    uva = SmolVLAUVAPolicy(uva_cfg).to("cuda").eval()
+
+    # Copy vanilla weights into UVA so they're bit-identical on shared parameters.
+    # video_head.* and any video_head_in_proj weights are UVA-only and stay random
+    # — they're not called when enable_aux_loss=False so they don't affect output.
+    vanilla_state = vanilla.state_dict()
+    uva_state = uva.state_dict()
+    for k in vanilla_state:
+        if k in uva_state and uva_state[k].shape == vanilla_state[k].shape:
+            uva_state[k] = vanilla_state[k].clone()
+    uva.load_state_dict(uva_state, strict=False)
+
+    B = 2
+    set_seed(0)
+    batch = {
+        "observation.images.wrist": torch.rand(B, 1, 3, 224, 224, device="cuda"),
+        "observation.state": torch.randn(B, 1, 7, device="cuda"),
+        "action": torch.randn(B, vanilla_cfg.chunk_size, 7, device="cuda"),
+        "observation.language.tokens": torch.zeros(B, 4, dtype=torch.long, device="cuda"),
+        "observation.language.attention_mask": torch.ones(B, 4, dtype=torch.bool, device="cuda"),
+    }
+    noise = torch.randn(B, vanilla_cfg.chunk_size, vanilla_cfg.max_action_dim, device="cuda")
+    time = torch.full((B,), 0.5, device="cuda")
+
+    loss_v, _ = vanilla.forward(batch, noise=noise, time=time)  # pyright: ignore[reportGeneralTypeIssues]
+    loss_u, _ = uva.forward(batch, noise=noise, time=time)  # pyright: ignore[reportGeneralTypeIssues]
+
+    assert torch.allclose(loss_v, loss_u), (  # pyright: ignore[reportArgumentType]
+        f"UVA(aux=False) must match vanilla: vanilla={loss_v.item()}, uva={loss_u.item()}"  # pyright: ignore[reportAttributeAccessIssue]
+    )
