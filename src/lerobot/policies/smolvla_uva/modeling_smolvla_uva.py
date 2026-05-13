@@ -53,7 +53,7 @@ class VLAFlowMatchingUVA(VLAFlowMatching):
             num_patches=config.teacher_spatial_size ** 2,
         )
 
-    def forward(
+    def forward(  # pyright: ignore[reportIncompatibleMethodOverride]
         self,
         images, img_masks, lang_tokens, lang_masks, state,
         actions, target_features,
@@ -63,6 +63,11 @@ class VLAFlowMatchingUVA(VLAFlowMatching):
 
         Args:
             target_features: (B, t_future, S, S, feat_dim) future-frame teacher features.
+
+        Note: intentional Liskov violation. Adds a required positional `target_features`
+        param that parent `VLAFlowMatching.forward` does not have, and returns a tuple
+        rather than a single Tensor. The class is only invoked by `SmolVLAUVAPolicy`
+        (a subclass of `SmolVLAPolicy`) which is aware of the new signature.
         """
         if noise is None:
             noise = self.sample_noise(actions.shape, actions.device)
@@ -99,8 +104,9 @@ class SmolVLAUVAPolicy(SmolVLAPolicy):
     config_class = SmolVLAUVAConfig
     name = "smolvla_uva"
 
-    def __init__(self, config: SmolVLAUVAConfig, **kwargs):
-        # Replicate SmolVLAPolicy.__init__ but instantiate VLAFlowMatchingUVA
+    def __init__(self, config: SmolVLAUVAConfig, **kwargs):  # noqa: ARG002
+        # Replicate SmolVLAPolicy.__init__ but instantiate VLAFlowMatchingUVA.
+        # `**kwargs` is unused here but kept for API parity with parent's flexible kwargs.
         from lerobot.policies.pretrained import PreTrainedPolicy
 
         PreTrainedPolicy.__init__(self, config)
@@ -110,7 +116,10 @@ class SmolVLAUVAPolicy(SmolVLAPolicy):
         self.model = VLAFlowMatchingUVA(config, rtc_processor=self.rtc_processor)
         self.reset()
 
-    def forward(self, batch: dict[str, Tensor], noise=None, time=None, reduction: str = "mean"):
+    def forward(  # pyright: ignore[reportIncompatibleMethodOverride]
+        self, batch: dict[str, Tensor], noise=None, time=None, reduction: str = "mean"
+    ):
+        """Returns (total_loss_tensor, loss_dict). Upstream's annotation is wrong (says dict)."""
         if not self.config.enable_aux_loss:
             return super().forward(batch, noise, time, reduction)
 
