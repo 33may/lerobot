@@ -110,6 +110,8 @@ class SmolVLAUVAPolicy(SmolVLAPolicy):
     config_class = SmolVLAUVAConfig
     name = "smolvla_uva"
 
+    config: SmolVLAUVAConfig  # narrow self.config from parent's SmolVLAConfig
+
     def __init__(self, config: SmolVLAUVAConfig, **kwargs):
         # Let parent run its full init (sets config, rtc_processor, model, reset queues),
         # then swap the inner model for the UVA variant. Slight waste (creates a vanilla
