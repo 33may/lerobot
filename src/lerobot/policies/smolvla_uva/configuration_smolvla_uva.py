@@ -54,7 +54,7 @@ class SmolVLAUVAConfig(SmolVLAConfig):
         # would route it into the normalizer (needs mean/std stats we don't bake)
         # and into SmolVLA's feature handling. Drop it: the policy reads it directly
         # from the raw batch in forward(), never as a normalized model input.
-        if self.enable_aux_loss:
+        if self.enable_aux_loss and self.input_features:
             self.input_features.pop(self.teacher_features_key, None)
 
     def __post_init__(self):
