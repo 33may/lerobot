@@ -23,6 +23,12 @@ from .pi0_fast.configuration_pi0_fast import PI0FastConfig as PI0FastConfig
 from .pi05.configuration_pi05 import PI05Config as PI05Config
 from .smolvla.configuration_smolvla import SmolVLAConfig as SmolVLAConfig
 from .smolvla.processor_smolvla import SmolVLANewLineProcessor
+
+# vbti: import the UVA config module so @PreTrainedConfig.register_subclass("smolvla_uva")
+# fires at startup. Without this, draccus can't parse `type: smolvla_uva` and
+# get_policy_class's plugin fallback can't resolve it. Configuration-module only —
+# the heavy modeling import stays lazy (get_policy_class imports it on demand).
+from .smolvla_uva.configuration_smolvla_uva import SmolVLAUVAConfig as SmolVLAUVAConfig
 from .tdmpc.configuration_tdmpc import TDMPCConfig as TDMPCConfig
 from .vqbet.configuration_vqbet import VQBeTConfig as VQBeTConfig
 from .wall_x.configuration_wall_x import WallXConfig as WallXConfig
@@ -35,6 +41,7 @@ __all__ = [
     "PI05Config",
     "PI0FastConfig",
     "SmolVLAConfig",
+    "SmolVLAUVAConfig",
     "SARMConfig",
     "TDMPCConfig",
     "VQBeTConfig",
