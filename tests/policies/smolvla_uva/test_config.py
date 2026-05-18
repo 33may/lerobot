@@ -31,16 +31,15 @@ def test_default_config_valid():
     assert cfg.enable_aux_loss is True
 
 
-def test_config_observation_delta_indices_with_aux():
-    """When aux is on, delta indices must include the future-frame offsets."""
-    cfg = SmolVLAUVAConfig(t_future=4)
-    assert cfg.observation_delta_indices == [0, 1, 2, 3, 4]
+def test_config_observation_delta_indices_always_single():
+    """observation_delta_indices must stay [0] regardless of enable_aux_loss.
 
-
-def test_config_observation_delta_indices_without_aux():
-    """When aux is off, delta indices match parent (single-frame observation)."""
-    cfg = SmolVLAUVAConfig(enable_aux_loss=False)
-    assert cfg.observation_delta_indices == [0]
+    The future-frame window is baked into each row by add_video_features.py, NOT
+    gathered via delta indices — because LeRobot applies one delta list to ALL
+    observation.* keys, which would corrupt the image/state observation.
+    """
+    assert SmolVLAUVAConfig(t_future=4).observation_delta_indices == [0]
+    assert SmolVLAUVAConfig(enable_aux_loss=False).observation_delta_indices == [0]
 
 
 def test_config_validates_key_vs_spatial_size_mismatch():

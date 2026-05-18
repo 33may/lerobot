@@ -53,8 +53,11 @@ def test_inner_forward_returns_action_and_video_losses():
     policy = SmolVLAUVAPolicy(cfg).to("cuda").eval()
 
     B = 2
+    # video_features is baked as the (t_future, S, S, D) window per row; the
+    # dataloader gathers it at delta [0] which adds a size-1 obs-step dim →
+    # (B, 1, t_future, S, S, D). The policy forward drops that obs-step dim.
     target_features = torch.randn(
-        B, cfg.t_future + 1,  # +1 because delta_indices include t=0
+        B, 1, cfg.t_future,
         cfg.teacher_spatial_size, cfg.teacher_spatial_size,
         cfg.teacher_feature_dim, device="cuda",
     )

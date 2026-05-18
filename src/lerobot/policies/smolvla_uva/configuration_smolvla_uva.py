@@ -35,20 +35,16 @@ class SmolVLAUVAConfig(SmolVLAConfig):
     video_head_hidden: int = 720             # = SmolVLA expert_hidden_size
     enable_aux_loss: bool = True             # False => bypass to parent forward
 
-    @property
-    def observation_delta_indices(self) -> list:
-        """Delta indices the dataloader gathers for every observation feature.
-
-        - Index 0 is the current frame — feeds the policy observation (state, image).
-        - Indices 1..t_future are future-frame offsets — used by the dataloader to
-          gather the teacher target features for VideoHead. The policy forward
-          slices `target_features[:, 1:]` to drop the t=0 entry before computing
-          video_loss against `suffix_out[:, :t_future]`.
-        """
-        base = super().observation_delta_indices  # [0]
-        if self.enable_aux_loss:
-            return base + list(range(1, self.t_future + 1))
-        return base
+    # NOTE: observation_delta_indices is intentionally NOT overridden. LeRobot's
+    # `resolve_delta_timestamps` (datasets/factory.py) applies a single
+    # observation_delta_indices list to EVERY observation.* key uniformly. Using
+    # [0..t_future] would make the dataloader gather images/state at future
+    # offsets too, and SmolVLA's prepare_images/prepare_state take batch[key][:, -1]
+    # (the LAST index) — silently feeding a future frame as the current observation.
+    # Instead, the bake script (add_video_features.py) writes the full future
+    # window (t_future, S, S, D) directly into each row's video_features column,
+    # so observation_delta_indices stays the parent's [0] and the dataloader
+    # gathers the pre-assembled window in a single timestep.
 
     def __post_init__(self):
         super().__post_init__()

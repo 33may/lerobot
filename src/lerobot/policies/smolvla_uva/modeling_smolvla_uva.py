@@ -158,15 +158,18 @@ class SmolVLAUVAPolicy(SmolVLAPolicy):
         actions = self.prepare_action(batch)
         actions_is_pad = batch.get("actions_id_pad")
 
-        # delta_indices include t=0 at index 0; drop it and keep t=1..t_future
+        # video_features is baked as the full (t_future, S, S, D) future window per
+        # row (add_video_features.py). observation_delta_indices stays [0], so the
+        # dataloader gathers it at a single timestep, adding a size-1 obs-step dim:
+        # batch shape is (B, 1, t_future, S, S, D). Drop that obs-step dim.
         target_features = batch[self.config.teacher_features_key]
+        if target_features.ndim == 6:
+            target_features = target_features[:, -1]  # (B, t_future, S, S, D)
         T = target_features.shape[1]
-        if T == self.config.t_future + 1:
-            target_features = target_features[:, 1:]
-        elif T != self.config.t_future:
+        if T != self.config.t_future:
             raise ValueError(
-                f"'{self.config.teacher_features_key}' has shape[1]={T}; expected "
-                f"t_future={self.config.t_future} or t_future+1={self.config.t_future + 1}"
+                f"'{self.config.teacher_features_key}' window depth {T} != "
+                f"t_future={self.config.t_future}. Re-bake with matching t_future."
             )
 
         action_losses, video_losses = self.model.forward(
