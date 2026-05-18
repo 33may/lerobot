@@ -28,7 +28,9 @@ from lerobot.policies.smolvla.configuration_smolvla import SmolVLAConfig
 class SmolVLAUVAConfig(SmolVLAConfig):
     # === UVA-specific fields ===
     teacher_features_key: str = "observation.video_features.siglip_output_4x4"
-    teacher_feature_dim: int = 1152          # SmolVLM-500M SigLIP last-layer dim
+    teacher_feature_dim: int = 960           # SmolVLM2-500M embed_image() output dim
+                                             # (connector-projected vision features =
+                                             # LM text hidden size, NOT raw 1152-d SigLIP)
     teacher_spatial_size: int = 4            # k x k grid in the target
     t_future: int = 4                        # number of future frames predicted
     aux_weight: float = 0.3                  # constant lambda for video_loss
