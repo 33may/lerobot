@@ -46,6 +46,17 @@ class SmolVLAUVAConfig(SmolVLAConfig):
     # so observation_delta_indices stays the parent's [0] and the dataloader
     # gathers the pre-assembled window in a single timestep.
 
+    def validate_features(self) -> None:
+        super().validate_features()
+        # `observation.video_features.*` is an aux-loss TARGET, not a model input.
+        # LeRobot's dataset_to_policy_features classifies every "observation.*" key
+        # as FeatureType.STATE, so make_policy puts it in input_features — which
+        # would route it into the normalizer (needs mean/std stats we don't bake)
+        # and into SmolVLA's feature handling. Drop it: the policy reads it directly
+        # from the raw batch in forward(), never as a normalized model input.
+        if self.enable_aux_loss:
+            self.input_features.pop(self.teacher_features_key, None)
+
     def __post_init__(self):
         super().__post_init__()
         if not self.enable_aux_loss:
